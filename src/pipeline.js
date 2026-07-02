@@ -66,20 +66,9 @@ export async function runPipeline(source, { concurrency = 12, onProgress } = {})
   const georef = hasRegion || rootMag > ECEF_MAG || centerMag > ECEF_MAG;
   const coordSystem = georef ? 'WGS84-ECEF' : 'tileset-local';
 
-  let overallLLA = null, cornerLLA = null;
+  let overallLLA = null;
   if (georef && overall) {
     overallLLA = ecefToLla(center[0], center[1], center[2]);
-    let lonMin = Infinity, lonMax = -Infinity, latMin = Infinity, latMax = -Infinity, hMin = Infinity, hMax = -Infinity;
-    for (let i = 0; i < 8; i++) {
-      const x = (i & 1) ? overall.max[0] : overall.min[0];
-      const y = (i & 2) ? overall.max[1] : overall.min[1];
-      const z = (i & 4) ? overall.max[2] : overall.min[2];
-      const l = ecefToLla(x, y, z);
-      lonMin = Math.min(lonMin, l.lon); lonMax = Math.max(lonMax, l.lon);
-      latMin = Math.min(latMin, l.lat); latMax = Math.max(latMax, l.lat);
-      hMin = Math.min(hMin, l.height); hMax = Math.max(hMax, l.height);
-    }
-    cornerLLA = { lonMin, lonMax, latMin, latMax, hMin, hMax };
   }
 
   const georefNote = georef
@@ -92,7 +81,7 @@ export async function runPipeline(source, { concurrency = 12, onProgress } = {})
 
   return {
     source, tiles: results, overall,
-    coordSystem, georef, georefNote, overallLLA, cornerLLA,
+    coordSystem, georef, georefNote, overallLLA,
     processed, skipped, total,
   };
 }

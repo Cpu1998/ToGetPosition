@@ -13,6 +13,16 @@ export function emptyBox() {
   return { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
 }
 
+// glTF is right-handed Y-up; 3D Tiles tile-local frame is Z-up. The tile
+// transform maps the Z-up tile-local frame to the parent, so glTF content must
+// be rotated +90° about X (maps (x,y,z) -> (x,-z,y)) before the tile transform.
+export const YUP_TO_ZUP = [
+  1, 0, 0, 0,
+  0, 0, 1, 0,
+  0, -1, 0, 0,
+  0, 0, 0, 1,
+];
+
 export function isEmpty(b) {
   return !b || b.min[0] > b.max[0];
 }

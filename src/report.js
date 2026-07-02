@@ -20,7 +20,7 @@ function boxRow(name, b) {
 }
 
 export function buildReport(data) {
-  const { source, coordSystem, georefNote, tiles, overall, overallLLA, cornerLLA, processed, skipped, total } = data;
+  const { source, coordSystem, georefNote, tiles, overall, overallLLA, processed, skipped, total } = data;
   const L = [];
 
   L.push('# 3D Tiles 模型包围盒报告', '');
@@ -35,10 +35,7 @@ export function buildReport(data) {
     L.push(...boxRow('overall', overall));
     if (georefNote.startsWith('已配准') && overallLLA) {
       L.push('');
-      L.push(`- 中心点 LLA：lon=${overallLLA.lon.toFixed(6)}°  lat=${overallLLA.lat.toFixed(6)}°  height=${overallLLA.height.toFixed(2)} m`);
-      if (cornerLLA) {
-        L.push(`- 8 角点经纬度包络：lon[${cornerLLA.lonMin.toFixed(6)}°, ${cornerLLA.lonMax.toFixed(6)}°]  lat[${cornerLLA.latMin.toFixed(6)}°, ${cornerLLA.latMax.toFixed(6)}°]  height[${cornerLLA.hMin.toFixed(2)} m, ${cornerLLA.hMax.toFixed(2)} m]`);
-      }
+      L.push(`- 中心点 LLA：lon=${overallLLA.lon.toFixed(6)}°  lat=${overallLLA.lat.toFixed(6)}°  height=${overallLLA.height.toFixed(2)} m（用于核验位置；ECEF 框为地心坐标轴对齐，投影到本地铅垂方向会偏大，故不输出松散的本地高度）`);
     }
     L.push('');
   }

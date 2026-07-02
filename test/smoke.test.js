@@ -83,9 +83,11 @@ function buildI3dm(glb, positions, opts = {}) {
   h.write('i3dm', 0, 'ascii');
   h.writeUInt32LE(1, 4);
   h.writeUInt32LE(32 + ftJson.length + ftBin.length + glb.length, 8);
-  h.writeUInt32LE(ftJson.length, 12);
-  h.writeUInt32LE(ftBin.length, 16);
-  h.writeUInt32LE(1, 20); // embedded glb
+  h.writeUInt32LE(ftJson.length, 12); // ftJsonLen
+  h.writeUInt32LE(ftBin.length, 16);  // ftBinLen
+  h.writeUInt32LE(0, 20);             // btJsonLen
+  h.writeUInt32LE(0, 24);             // btBinLen
+  h.writeUInt32LE(1, 28);             // gltfFormat = embedded glb
   return Buffer.concat([h, ftJson, ftBin, glb]);
 }
 
@@ -128,19 +130,21 @@ test('glb applies node TRS transform', () => {
   close(box.max, [12, 22, 32]);
 });
 
-test('b3dm strips header and yields geometry box', () => {
+test('b3dm strips header and yields Z-up tile-local box', () => {
+  // glTF Y-up box [1,2,3]-[10,20,30] -> Z-up (x,-z,y) = [1,-30,2]-[10,-3,20]
   const glb = buildGlb(Float32Array.of(1, 2, 3, 10, 20, 30));
   const r = b3dmBox(buildB3dm(glb));
-  close(r.box.min, [1, 2, 3]);
-  close(r.box.max, [10, 20, 30]);
+  close(r.box.min, [1, -30, 2]);
+  close(r.box.max, [10, -3, 20]);
 });
 
 test('i3dm unions instance boxes (no rotation)', async () => {
-  const glb = buildGlb(Float32Array.of(0, 0, 0, 10, 10, 10)); // template 0..10
+  // template Z-up box of [0,0,0]-[10,10,10] = [0,-10,0]-[10,0,10]; two instances at x=0,50
+  const glb = buildGlb(Float32Array.of(0, 0, 0, 10, 10, 10));
   const positions = Float32Array.of(0, 0, 0, 50, 0, 0);
   const r = await i3dmBox(buildI3dm(glb, positions), NO_CTX);
-  close(r.box.min, [0, 0, 0]);
-  close(r.box.max, [60, 10, 10]);
+  close(r.box.min, [0, -10, 0]);
+  close(r.box.max, [60, 0, 10]);
   assert.equal(r.instances, 2);
 });
 
@@ -158,10 +162,35 @@ test('i3dm honors uniform SCALE', async () => {
   const h = Buffer.alloc(32);
   h.write('i3dm', 0, 'ascii'); h.writeUInt32LE(1, 4);
   h.writeUInt32LE(32 + ftJson.length + binBody.length + glb.length, 8);
-  h.writeUInt32LE(ftJson.length, 12); h.writeUInt32LE(binBody.length, 16); h.writeUInt32LE(1, 20);
+  h.writeUInt32LE(ftJson.length, 12); h.writeUInt32LE(binBody.length, 16);
+  h.writeUInt32LE(0, 20); h.writeUInt32LE(0, 24); h.writeUInt32LE(1, 28); // gltfFormat embedded
   const r = await i3dmBox(Buffer.concat([h, ftJson, binBody, glbBuf]), NO_CTX);
-  close(r.box.min, [0, 0, 0]);
-  close(r.box.max, [2, 2, 2]);
+  // template [0,0,0]-[1,1,1] Z-up = [0,-1,0]-[1,0,1]; SCALE=2 -> [0,-2,0]-[2,0,2]
+  close(r.box.min, [0, -2, 0]);
+  close(r.box.max, [2, 0, 2]);
+});
+
+test('i3dm skips batch table to reach embedded glb (real-world layout)', async () => {
+  // Real i3dm: feature table JSON/binary, then a batch table JSON, then the
+  // embedded glb; gltfFormat=1 lives at byte 28. This failed before the fix.
+  const glb = buildGlb(Float32Array.of(0, 0, 0, 5, 5, 5)); // template 0..5
+  const positions = Float32Array.of(10, 0, 0);
+  const n = 1;
+  const ftJson = pad4(Buffer.from(JSON.stringify({ INSTANCES_LENGTH: n, POSITION: { byteOffset: 0 } })));
+  const ftBin = pad4(Buffer.from(positions.buffer, positions.byteOffset, positions.byteLength));
+  const btJson = pad4(Buffer.from(JSON.stringify({ name: ['tree-0'] })));
+  const h = Buffer.alloc(32);
+  h.write('i3dm', 0, 'ascii'); h.writeUInt32LE(1, 4);
+  h.writeUInt32LE(32 + ftJson.length + ftBin.length + btJson.length + glb.length, 8);
+  h.writeUInt32LE(ftJson.length, 12);
+  h.writeUInt32LE(ftBin.length, 16);
+  h.writeUInt32LE(btJson.length, 20); // batch table JSON present
+  h.writeUInt32LE(0, 24);
+  h.writeUInt32LE(1, 28); // gltfFormat embedded
+  const r = await i3dmBox(Buffer.concat([h, ftJson, ftBin, btJson, glb]), NO_CTX);
+  // template [0,0,0]-[5,5,5] Z-up = [0,-5,0]-[5,0,5]; instance at x=10 -> [10,-5,0]-[15,0,5]
+  close(r.box.min, [10, -5, 0]);
+  close(r.box.max, [15, 0, 5]);
 });
 
 test('full pipeline over a temp tileset (local frame)', async () => {
@@ -184,8 +213,9 @@ test('full pipeline over a temp tileset (local frame)', async () => {
     const data = await runPipeline(path.join(dir, 'tileset.json'), { concurrency: 2 });
     assert.equal(data.total, 1);
     assert.equal(data.coordSystem, 'tileset-local');
-    close(data.overall.min, [100, 200, 300]);
-    close(data.overall.max, [110, 210, 310]);
+    // glTF [0,0,0]-[10,10,10] -> Z-up [0,-10,0]-[10,0,10] -> +translate(100,200,300)
+    close(data.overall.min, [100, 190, 300]);
+    close(data.overall.max, [110, 200, 310]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

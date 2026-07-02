@@ -2,7 +2,10 @@
 // (in the glTF / instance local frame, before the tile transform is applied).
 import { mat4 } from 'gl-matrix';
 import { parseGlb, gltfLocalBox, countPositionVertices, COMP, NUMC } from './gltf.js';
-import { emptyBox, transformBox, unionInto, isEmpty, eastNorthUpMatrix } from './math.js';
+import { emptyBox, transformBox, unionInto, isEmpty, eastNorthUpMatrix, YUP_TO_ZUP } from './math.js';
+
+// Rotate a glTF Y-up box into the 3D Tiles Z-up tile-local frame.
+const zup = (b) => (b ? transformBox(b, YUP_TO_ZUP) : null);
 
 // 3D Tiles content magics (little-endian uint32 of the ascii tag).
 const MAGIC = {
@@ -34,19 +37,19 @@ export function b3dmBox(bytes) {
   const btBinLen = dv.getUint32(24, true);
   const glbStart = 28 + ftJsonLen + ftBinLen + btJsonLen + btBinLen;
   const { gltf, bin } = parseGlb(bytes.subarray(glbStart));
-  return { box: gltfLocalBox(gltf, buffersFromGlbBin(bin)), vertices: countPositionVertices(gltf), instances: 0 };
+  return { box: zup(gltfLocalBox(gltf, buffersFromGlbBin(bin))), vertices: countPositionVertices(gltf), instances: 0 };
 }
 
 // ---- glb / gltf -----------------------------------------------------------
 export function glbBox(bytes) {
   const { gltf, bin } = parseGlb(bytes);
-  return { box: gltfLocalBox(gltf, buffersFromGlbBin(bin)), vertices: countPositionVertices(gltf), instances: 0 };
+  return { box: zup(gltfLocalBox(gltf, buffersFromGlbBin(bin))), vertices: countPositionVertices(gltf), instances: 0 };
 }
 
 export async function gltfJsonBox(bytes, ctx) {
   const gltf = JSON.parse(new TextDecoder().decode(bytes));
   const buffers = await resolveGltfBuffers(gltf, ctx);
-  return { box: gltfLocalBox(gltf, buffers), vertices: countPositionVertices(gltf), instances: 0 };
+  return { box: zup(gltfLocalBox(gltf, buffers)), vertices: countPositionVertices(gltf), instances: 0 };
 }
 
 async function resolveGltfBuffers(gltf, ctx) {
@@ -79,19 +82,24 @@ function dataUriToBytes(uri) {
 // ---- i3dm -----------------------------------------------------------------
 export async function i3dmBox(bytes, ctx) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // i3dm header is 32 bytes: magic, version, byteLength, ftJsonLen, ftBinLen,
+  // btJsonLen, btBinLen, gltfFormat. (gltfFormat is at byte 28, NOT 20.)
   const ftJsonLen = dv.getUint32(12, true);
   const ftBinLen = dv.getUint32(16, true);
-  const gltfFormat = dv.getUint32(20, true); // 1 = embedded glb, 0 = external uri
+  const btJsonLen = dv.getUint32(20, true);
+  const btBinLen = dv.getUint32(24, true);
+  const gltfFormat = dv.getUint32(28, true); // 1 = embedded glb, 0 = external uri
   const headerLen = 32;
   const ftJson = JSON.parse(
     new TextDecoder().decode(bytes.subarray(headerLen, headerLen + ftJsonLen)).replace(/\0+$/, '')
   );
   const ftBinOff = headerLen + ftJsonLen;
   const ftBin = bytes.subarray(ftBinOff, ftBinOff + ftBinLen);
+  const glbStart = ftBinOff + ftBinLen + btJsonLen + btBinLen;
 
   let gltf, buffers;
   if (gltfFormat === 1) {
-    const parsed = parseGlb(bytes.subarray(ftBinOff + ftBinLen));
+    const parsed = parseGlb(bytes.subarray(glbStart));
     gltf = parsed.gltf;
     buffers = buffersFromGlbBin(parsed.bin);
   } else {
@@ -129,7 +137,7 @@ function setColumns(R, c0, c1, c2) {
 
 function i3dmFromTemplate(gltf, buffers, ftJson, ftBin) {
   const n = ftJson.INSTANCES_LENGTH || 0;
-  const templateBox = gltfLocalBox(gltf, buffers);
+  const templateBox = zup(gltfLocalBox(gltf, buffers));
   const vertices = countPositionVertices(gltf);
   if (!templateBox || n === 0) return { box: null, vertices, instances: n };
 
